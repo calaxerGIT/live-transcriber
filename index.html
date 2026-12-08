@@ -127,8 +127,10 @@ main{flex:1;overflow-y:auto;padding:14px 14px 140px}
   <h2>Settings <button class="ib" data-close>Done</button></h2>
   <label for="model">Speech model (runs on your phone)</label>
   <select id="model">
-    <option value="Xenova/whisper-tiny.en">Fast — English (40 MB)</option>
-    <option value="Xenova/whisper-base.en" selected>Balanced — English (80 MB)</option>
+    <option value="onnx-community/moonshine-tiny-ONNX">Fastest — English, Moonshine (30 MB)</option>
+    <option value="onnx-community/moonshine-base-ONNX">Fast + accurate — English, Moonshine (65 MB)</option>
+    <option value="Xenova/whisper-tiny.en">Whisper Fast — English (40 MB)</option>
+    <option value="Xenova/whisper-base.en">Whisper Balanced — English (80 MB)</option>
     <option value="Xenova/whisper-tiny">Fast — any language (40 MB)</option>
     <option value="Xenova/whisper-base">Balanced — any language (80 MB)</option>
     <option value="Xenova/whisper-small.en">Accurate — English, slow (250 MB)</option>
@@ -136,10 +138,9 @@ main{flex:1;overflow-y:auto;padding:14px 14px 140px}
   <p class="hint">Downloaded once, then cached. Wi-Fi recommended for the first load.</p>
   <label for="lang">Language (any-language models)</label>
   <select id="lang"><option value="">Auto-detect</option><option value="english">English</option><option value="spanish">Spanish</option><option value="french">French</option><option value="portuguese">Portuguese</option><option value="german">German</option><option value="chinese">Chinese</option><option value="arabic">Arabic</option><option value="hindi">Hindi</option><option value="vietnamese">Vietnamese</option><option value="tagalog">Tagalog</option></select>
-  <label for="gpu"><input type="checkbox" id="gpu" style="width:auto"> Use GPU if available (faster on newer iPhones)</label>
   <div class="two">
     <div><label for="maxSpk">Speakers</label><select id="maxSpk"><option value="0">Auto</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></div>
-    <div><label for="pause">Line break after</label><select id="pause"><option value="500">0.5 s pause</option><option value="700" selected>0.7 s pause</option><option value="1000">1 s pause</option><option value="1500">1.5 s pause</option></select></div>
+    <div><label for="pause">Line break after</label><select id="pause"><option value="500" selected>0.5 s pause</option><option value="700">0.7 s pause</option><option value="1000">1 s pause</option><option value="1500">1.5 s pause</option></select></div>
   </div>
   <label for="sens">Voice separation strictness <b id="sensV"></b></label>
   <input type="range" id="sens" min="10" max="60" value="28" style="padding:0">
@@ -166,7 +167,8 @@ let entries=store.get('entries',[]);          // {id,t,spk,text,pend}
 let speakers=store.get('speakers',[]);        // {id,name,color,v:[...],p,n}
 let targets=store.get('targets',[]);          // {name,url}
 let lastSent=store.get('lastSent',0);
-let settings=Object.assign({model:'Xenova/whisper-base.en',lang:'',gpu:false,maxSpk:'0',pause:'700',sens:'28',mic:'3',target:'new'},store.get('settings',{}));
+let settings=Object.assign({model:'onnx-community/moonshine-base-ONNX',lang:'',gpu:false,maxSpk:'0',pause:'700',sens:'28',mic:'3',target:'new'},store.get('settings',{}));
+settings.gpu=false;if(!settings.v2){settings.v2=1;if(/whisper-(base|tiny)\.en$/.test(settings.model))settings.model='onnx-community/moonshine-base-ONNX';if(settings.pause==='700')settings.pause='500';store.set('settings',settings)}
 entries.forEach(e=>{if(e.pend){e.pend=false;e.text=e.text||'(not transcribed)'}});
 const save=()=>{store.set('entries',entries);store.set('speakers',speakers)};
 let toastT;const toast=m=>{const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),3200)};
@@ -188,37 +190,39 @@ function menu(title,items){$('moreTitle').firstChild.textContent=title+' ';$('mo
 
 /* ---------- settings ---------- */
 const bind=(id,key)=>{const el=$(id);if(el.type==='checkbox'){el.checked=!!settings[key];el.onchange=()=>{settings[key]=el.checked;store.set('settings',settings);onSet(key)}}else{el.value=settings[key];el.oninput=()=>{settings[key]=el.value;store.set('settings',settings);onSet(key)}}};
-[['model','model'],['lang','lang'],['gpu','gpu'],['maxSpk','maxSpk'],['pause','pause'],['sens','sens'],['mic2','mic']].forEach(a=>bind(...a));
-function onSet(k){$('sensV').textContent=(settings.sens/100).toFixed(2);if(k==='model'||k==='gpu'){modelReady=false;if(recording)loadModel()}}
+[['model','model'],['lang','lang'],['maxSpk','maxSpk'],['pause','pause'],['sens','sens'],['mic2','mic']].forEach(a=>bind(...a));
+function onSet(k){$('sensV').textContent=(settings.sens/100).toFixed(2);if(k==='model'){modelReady=false;loadModel()}}
 onSet('');
 $('setBtn').onclick=()=>open('setSheet');
 
 /* ---------- speech model (Web Worker running Whisper) ---------- */
 const workerSrc=`
-import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2';
+import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.3.3';
 env.allowLocalModels=false;
 let asr=null,cur='';
-async function load(model,gpu){
+async function load(model){
   const prog=p=>self.postMessage({type:'progress',p});
-  if(gpu&&self.navigator.gpu){try{asr=await pipeline('automatic-speech-recognition',model,{device:'webgpu',dtype:'fp32',progress_callback:prog});return 'GPU'}catch(e){}}
-  asr=await pipeline('automatic-speech-recognition',model,{device:'wasm',dtype:'q8',progress_callback:prog});return 'CPU';
+  try{asr=await pipeline('automatic-speech-recognition',model,{device:'wasm',dtype:'q8',progress_callback:prog});return 'ready'}
+  catch(e){if(model==='Xenova/whisper-tiny.en')throw e;self.postMessage({type:'fallback',from:model,msg:String(e&&e.message||e)});
+    asr=await pipeline('automatic-speech-recognition','Xenova/whisper-tiny.en',{device:'wasm',dtype:'q8',progress_callback:prog});return 'fallback'}
 }
 self.onmessage=async e=>{const m=e.data;
-  if(m.type==='load'){try{let dev='cached';if(cur!==m.key){asr=null;dev=await load(m.model,m.gpu);cur=m.key}self.postMessage({type:'ready',dev})}catch(err){self.postMessage({type:'error',msg:String(err&&err.message||err)})}}
+  if(m.type==='load'){try{let dev='cached';if(cur!==m.key){asr=null;dev=await load(m.model);cur=m.key}self.postMessage({type:'ready',dev})}catch(err){self.postMessage({type:'error',msg:String(err&&err.message||err)})}}
   if(m.type==='run'){try{const o={};if(m.lang){o.language=m.lang;o.task='transcribe'}const out=await asr(m.audio,o);self.postMessage({type:'result',id:m.id,text:(out&&out.text||'').trim()})}catch(err){self.postMessage({type:'result',id:m.id,text:'',err:String(err&&err.message||err)})}}
 };`;
 let worker=null,modelReady=false,modelLoading=false,busy=false;const jobs=[];const files={};
 function ensureWorker(){if(worker)return;worker=new Worker(URL.createObjectURL(new Blob([workerSrc],{type:'text/javascript'})),{type:'module'});
   worker.onmessage=e=>{const m=e.data;
     if(m.type==='progress'){const p=m.p;if(p.status==='progress'&&p.total){files[p.file]=[p.loaded,p.total];let a=0,b=0;for(const k in files){a+=files[k][0];b+=files[k][1]}$('prog').classList.add('on');$('prog').firstElementChild.style.width=(a/b*100).toFixed(1)+'%';status(`Downloading model… ${(a/1048576).toFixed(0)} / ${(b/1048576).toFixed(0)} MB`)}}
-    else if(m.type==='ready'){modelReady=true;modelLoading=false;$('prog').classList.remove('on');status(recording?`Listening · ${m.dev==='cached'?'model ready':m.dev}`:'Model ready');pump()}
+    else if(m.type==='fallback'){toast('That model would not load here — using Whisper Fast instead.')}
+    else if(m.type==='ready'){store.set('loadedOnce',1);modelReady=true;modelLoading=false;$('prog').classList.remove('on');status(recording?'Listening':'Model ready — tap the mic');pump()}
     else if(m.type==='error'){modelLoading=false;$('prog').classList.remove('on');status('Model failed to load');toast('Could not load the speech model: '+m.msg)}
     else if(m.type==='result'){busy=false;const en=entries.find(x=>x.id===m.id);if(en){let t=m.text;if(isHallucination(t,en.dur))t='';if(!t){entries=entries.filter(x=>x!==en);const el=$('r'+en.id);if(el)el.remove()}else{en.text=t;en.pend=false;renderRow(en);stickBottom()}save()}pump()}
   };
   worker.onerror=e=>{status('Speech engine error');toast('Speech engine error: '+(e.message||'unknown'))};
 }
-function loadModel(){ensureWorker();modelLoading=true;status('Loading speech model…');worker.postMessage({type:'load',model:settings.model,gpu:settings.gpu,key:settings.model+'|'+settings.gpu})}
-function pump(){$('queue').textContent=jobs.length?`${jobs.length} line${jobs.length>1?'s':''} behind`:(recording?'listening':'idle');if(busy||!modelReady||!jobs.length)return;const j=jobs.shift();busy=true;worker.postMessage({type:'run',id:j.id,audio:j.audio,lang:settings.model.endsWith('.en')?'':settings.lang},[j.audio.buffer]);$('queue').textContent=jobs.length?`${jobs.length} behind`:'transcribing'}
+function loadModel(){ensureWorker();modelLoading=true;status('Loading speech model…');worker.postMessage({type:'load',model:settings.model,key:settings.model})}
+function pump(){$('queue').textContent=jobs.length?`${jobs.length} line${jobs.length>1?'s':''} behind`:(recording?'listening':'idle');if(busy||!modelReady||!jobs.length)return;const j=jobs.shift();busy=true;worker.postMessage({type:'run',id:j.id,audio:j.audio,lang:/\.en$|moonshine/.test(settings.model)?'':settings.lang},[j.audio.buffer]);$('queue').textContent=jobs.length?`${jobs.length} behind`:'transcribing'}
 const HALL=/^(\(.*\)|\[.*\]|thank you\.?|thanks for watching!?|you|bye\.?|\.+|♪.*)$/i;
 function isHallucination(t,dur){t=(t||'').trim();return !t||(HALL.test(t)&&dur<2.5)}
 
@@ -277,7 +281,7 @@ function frame(f){clock+=FR/SR;let e=0;for(let i=0;i<FR;i++)e+=f[i]*f[i];const r
   const thr=Math.max(noise*(+settings.mic),.004);
   if(!speaking){pre.push(f);if(pre.length>10)pre.shift();noise=Math.max(.0005,noise*.97+rms*.03);
     if(rms>thr){if(++hot>=2){speaking=true;cur=pre.slice();pre=[];sil=0;uttStart=clock-cur.length*FR/SR}}else hot=0}
-  else{cur.push(f);if(rms<thr*.75)sil++;else sil=0;const ms=cur.length*30;if(sil*30>=+settings.pause||ms>=14000)endUtt()}}
+  else{cur.push(f);if(rms<thr*.75)sil++;else sil=0;const ms=cur.length*30;if(sil*30>=+settings.pause||ms>=8000)endUtt()}}
 function endUtt(){const fr=cur;speaking=false;hot=0;cur=[];const keep=fr.length-Math.max(0,sil-8);sil=0;
   if(keep<17)return; // < ~0.5 s
   const audio=new Float32Array(keep*FR);for(let i=0;i<keep;i++)audio.set(fr[i],i*FR);
@@ -378,6 +382,7 @@ $('moreBtn').onclick=()=>menu('More',[
 ]);
 
 renderAll();$('main').scrollTop=1e9;
+if(store.get('loadedOnce',0))setTimeout(loadModel,300);
 if(!window.isSecureContext)status('Open this from an https:// address to use the mic');
 }
 </script>
