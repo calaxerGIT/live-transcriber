@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Transcribe">
+<meta name="theme-color" content="#14161b">
+<title>Live Transcriber</title>
+<style>
+/* VOICE: calm, tool-like, native iPhone feel
+   IDEA: a stenographer's script — every line tagged with who said it
+   PICTURE: the live transcript itself, speaker chips in colour
+   COLOUR/TYPE: ink ground at night, paper by day, one red record accent; system font
+   LAYOUT: top bar, transcript fills the screen, record dock at the bottom */
+:root{color-scheme:light dark;--bg:#f6f5f2;--card:#fff;--ink:#16181d;--mute:#6b6f78;--line:#e3e1dc;--rec:#e5383b;--acc:#2f6fed}
+@media (prefers-color-scheme:dark){:root{--bg:#14161b;--card:#1d2027;--ink:#eef0f4;--mute:#9298a3;--line:#2c3039;--acc:#6b9bff}}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;overflow-x:clip;display:flex;flex-direction:column}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top) + 10px) 14px 10px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+header h1{font-size:20px;line-height:1.1;margin:0;flex:1}
+header small{display:block;font-size:13px;font-weight:400;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ib{min-width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-size:15px;font-weight:600;padding:0 10px;background:var(--card);border:1px solid var(--line)}
+.ib.pri{background:var(--acc);color:#fff;border-color:transparent}
+.prog{height:4px;background:var(--line);display:none}.prog.on{display:block}.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+.spk{display:flex;gap:8px;overflow-x:auto;padding:10px 14px;border-bottom:1px solid var(--line)}
+.spk:empty{display:none}
+.chip{flex:none;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:16px;font-size:14px;font-weight:600;white-space:nowrap;color:#fff}
+</style>
+<header>
+  <h1>Live Transcriber<small id="status">Tap the mic to start</small></h1>
+  <button class="ib" id="setBtn" aria-label="Settings">⚙︎</button>
+  <button class="ib pri" id="claudeBtn">Send to Claude</button>
+</header>
+<div class="prog" id="prog"><i></i></div>
+<div class="spk" id="spk" aria-label="Speakers — tap to rename"></div>
+
+<style>
+main{flex:1;overflow-y:auto;padding:14px 14px 140px}
+.empty{color:var(--mute);text-align:center;margin:12vh auto 0;max-width:30ch}
+.empty b{display:block;color:var(--ink);font-size:20px;margin-bottom:6px}
+.row{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.row .who{grid-row:span 2;align-self:start;margin-top:2px;height:28px;font-size:13px;padding:0 10px}
+.row time{font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
+.row p{margin:0;font-size:17px;overflow-wrap:anywhere}
+.row.pend p{color:var(--mute);font-style:italic}
+</style>
+<main id="main"><div class="empty" id="empty"><b>Ready when you are</b>Speak naturally. Each pause ends a line, and each line is tagged with the voice that said it. Tap a speaker tag to fix or rename it.<button class="btn" id="impBtn" style="margin-top:18px">Import a recording (Voice Memos, call recording)</button></div><input type="file" id="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.aac,.caf" hidden><div id="list"></div></main>
+
+<style>
+.dock{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;align-items:center;justify-content:center;gap:18px;padding:12px 16px calc(env(safe-area-inset-bottom) + 12px);background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line)}
+.mic{width:72px;height:72px;border-radius:50%;background:var(--rec);color:#fff;display:grid;place-items:center;box-shadow:0 6px 18px rgba(229,56,59,.35);position:relative}
+.mic svg{width:30px;height:30px}
+.mic.on{background:var(--ink);color:var(--bg);box-shadow:none}
+.mic.on::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:3px solid var(--rec);animation:pulse 1.6s infinite}
+@keyframes pulse{50%{opacity:.25;transform:scale(1.06)}}
+.meter{width:84px;height:8px;border-radius:4px;background:var(--line);overflow:hidden}.meter i{display:block;height:100%;width:0;background:var(--rec)}
+.side{font-size:13px;color:var(--mute);width:84px;text-align:center}
+</style>
+<div class="dock">
+  <div><div class="meter"><i id="lvl"></i></div><div class="side" id="queue">idle</div></div>
+  <button class="mic" id="mic" aria-label="Start recording"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2Z"/></svg></button>
+  <div><button class="ib" id="moreBtn" style="width:84px">More</button></div>
+</div>
+
+<style>
+.sheet{position:fixed;inset:0;z-index:20;display:none;background:rgba(0,0,0,.45)}
+.sheet.on{display:flex;align-items:flex-end;justify-content:center}
+.pane{width:100%;max-width:560px;max-height:88vh;overflow-y:auto;background:var(--card);border-radius:18px 18px 0 0;padding:18px 16px calc(env(safe-area-inset-bottom) + 18px)}
+.pane h2{font-size:20px;margin:0 0 12px;display:flex;justify-content:space-between;align-items:center}
+.pane label{display:block;font-size:14px;color:var(--mute);margin:14px 0 6px}
+.pane select,.pane input,.pane textarea{width:100%;font-size:16px;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg)}
+.pane textarea{min-height:84px;resize:vertical}
+.pane .hint{font-size:13px;color:var(--mute);margin:6px 0 0}
+.btn{width:100%;height:50px;border-radius:12px;font-weight:600;font-size:17px;margin-top:16px;background:var(--bg);border:1px solid var(--line)}
+.btn.pri{background:var(--acc);color:#fff;border:0}
+.btn.red{color:var(--rec)}
+.tgt{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;margin-top:8px}
+.tgt input{width:auto;accent-color:var(--acc);flex:none}
+.tgt span{flex:1;overflow:hidden}.tgt span small{display:block;color:var(--mute);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tgt button{color:var(--mute);font-size:14px;min-height:36px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.opts{display:grid;gap:8px}
+.opts button{height:48px;border-radius:12px;border:1px solid var(--line);font-weight:600;text-align:left;padding:0 14px;display:flex;align-items:center;gap:10px}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 110px);transform:translateX(-50%);z-index:30;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:15px;max-width:90vw;opacity:0;pointer-events:none;transition:opacity .25s}
+.toast.on{opacity:1}
+</style>
+
+<!-- Send to Claude -->
+<div class="sheet" id="claudeSheet"><div class="pane">
+  <h2>Send to Claude <button class="ib" data-close>Done</button></h2>
+  <label>Send to which chat</label>
+  <div id="targets"></div>
+  <details style="margin-top:10px"><summary style="min-height:44px;display:flex;align-items:center;color:var(--acc);font-weight:600">+ Add an existing chat</summary>
+    <label for="tName">Name</label><input id="tName" placeholder="e.g. Splice crew meetings">
+    <label for="tUrl">Chat link</label><input id="tUrl" inputmode="url" autocapitalize="off" placeholder="https://claude.ai/chat/…">
+    <p class="hint">In the Claude app open the chat, tap its title → Share → Copy link (or copy the address from claude.ai in Safari), then paste it here.</p>
+    <button class="btn" id="tAdd">Save chat</button>
+  </details>
+  <label for="ask">What should Claude do?</label>
+  <select id="preset">
+    <option value="Summarize this conversation. Then list decisions made and action items with who owns each.">Summary + action items</option>
+    <option value="Here is a transcript of a conversation. Keep it on file for this chat and wait for my questions.">Just add it to the chat</option>
+    <option value="Turn this into clean meeting notes with headings.">Meeting notes</option>
+    <option value="">My own prompt…</option>
+  </select>
+  <textarea id="ask" style="margin-top:8px" placeholder="Anything you want to ask about the transcript"></textarea>
+  <label><input type="checkbox" id="onlyNew" style="width:auto"> Only lines since last send</label>
+  <button class="btn pri" id="send">Copy & open in Claude</button>
+  <p class="hint" id="sendHint">For a saved chat, the transcript is copied and the chat opens — tap the message box and Paste.</p>
+</div></div>
+
+<!-- Settings -->
+<div class="sheet" id="setSheet"><div class="pane">
+  <h2>Settings <button class="ib" data-close>Done</button></h2>
+  <label for="model">Speech model (runs on your phone)</label>
+  <select id="model">
+    <option value="Xenova/whisper-tiny.en">Fast — English (40 MB)</option>
+    <option value="Xenova/whisper-base.en" selected>Balanced — English (80 MB)</option>
+    <option value="Xenova/whisper-tiny">Fast — any language (40 MB)</option>
+    <option value="Xenova/whisper-base">Balanced — any language (80 MB)</option>
+    <option value="Xenova/whisper-small.en">Accurate — English, slow (250 MB)</option>
+  </select>
+  <p class="hint">Downloaded once, then cached. Wi-Fi recommended for the first load.</p>
+  <label for="lang">Language (any-language models)</label>
+  <select id="lang"><option value="">Auto-detect</option><option value="english">English</option><option value="spanish">Spanish</option><option value="french">French</option><option value="portuguese">Portuguese</option><option value="german">German</option><option value="chinese">Chinese</option><option value="arabic">Arabic</option><option value="hindi">Hindi</option><option value="vietnamese">Vietnamese</option><option value="tagalog">Tagalog</option></select>
+  <label for="gpu"><input type="checkbox" id="gpu" style="width:auto"> Use GPU if available (faster on newer iPhones)</label>
+  <div class="two">
+    <div><label for="maxSpk">Speakers</label><select id="maxSpk"><option value="0">Auto</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select></div>
+    <div><label for="pause">Line break after</label><select id="pause"><option value="500">0.5 s pause</option><option value="700" selected>0.7 s pause</option><option value="1000">1 s pause</option><option value="1500">1.5 s pause</option></select></div>
+  </div>
+  <label for="sens">Voice separation strictness <b id="sensV"></b></label>
+  <input type="range" id="sens" min="10" max="60" value="28" style="padding:0">
+  <p class="hint">Left = splits voices more readily. Right = merges similar voices. If one person keeps getting split in two, move right; if two people get merged, move left — or set the speaker count.</p>
+  <label for="mic2">Mic sensitivity</label>
+  <input type="range" id="mic2" min="2" max="8" value="3" style="padding:0">
+</div></div>
+
+<!-- More / speaker menus -->
+<div class="sheet" id="moreSheet"><div class="pane">
+  <h2 id="moreTitle">More <button class="ib" data-close>Done</button></h2>
+  <div class="opts" id="moreOpts"></div>
+</div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+{
+/* ---------- helpers & state ---------- */
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const COLORS=['#2f6fed','#e0663a','#1f9e74','#a24fd1','#d1a20f','#d1437a','#3a9bb8','#6d7a3a'];
+const store={get(k,d){try{const v=localStorage.getItem('lt_'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('lt_'+k,JSON.stringify(v))}catch(e){}}};
+let entries=store.get('entries',[]);          // {id,t,spk,text,pend}
+let speakers=store.get('speakers',[]);        // {id,name,color,v:[...],p,n}
+let targets=store.get('targets',[]);          // {name,url}
+let lastSent=store.get('lastSent',0);
+let settings=Object.assign({model:'Xenova/whisper-base.en',lang:'',gpu:false,maxSpk:'0',pause:'700',sens:'28',mic:'3',target:'new'},store.get('settings',{}));
+entries.forEach(e=>{if(e.pend){e.pend=false;e.text=e.text||'(not transcribed)'}});
+const save=()=>{store.set('entries',entries);store.set('speakers',speakers)};
+let toastT;const toast=m=>{const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('on'),3200)};
+const fmt=s=>{s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s/60)%60,x=s%60;return (h?h+':':'')+String(m).padStart(h?2:1,'0')+':'+String(x).padStart(2,'0')};
+const status=m=>$('status').textContent=m;
+
+/* ---------- rendering ---------- */
+const spkById=id=>speakers.find(s=>s.id===id);
+function renderSpeakers(){$('spk').innerHTML=speakers.map(s=>`<button class="chip" data-spk="${s.id}" style="background:${s.color}">${esc(s.name)}</button>`).join('')}
+function rowHTML(e){const s=spkById(e.spk)||{name:'?',color:'#888'};return `<div class="row${e.pend?' pend':''}" id="r${e.id}"><button class="chip who" data-line="${e.id}" style="background:${s.color}">${esc(s.name)}</button><time>${fmt(e.t)}</time><p>${e.pend?'transcribing…':esc(e.text)}</p></div>`}
+function renderAll(){$('list').innerHTML=entries.map(rowHTML).join('');$('empty').style.display=entries.length?'none':'';renderSpeakers()}
+function renderRow(e){const el=$('r'+e.id);if(el)el.outerHTML=rowHTML(e);else{$('list').insertAdjacentHTML('beforeend',rowHTML(e));$('empty').style.display='none'}}
+function stickBottom(){const m=$('main');if(m.scrollHeight-m.scrollTop-m.clientHeight<220)m.scrollTop=m.scrollHeight}
+
+/* ---------- sheets ---------- */
+const open=id=>$(id).classList.add('on');
+document.querySelectorAll('.sheet').forEach(s=>s.addEventListener('click',e=>{if(e.target===s||e.target.closest('[data-close]'))s.classList.remove('on')}));
+function menu(title,items){$('moreTitle').firstChild.textContent=title+' ';$('moreOpts').innerHTML=items.map((it,i)=>`<button data-i="${i}">${it.html||esc(it.label)}</button>`).join('');$('moreOpts').onclick=e=>{const b=e.target.closest('button');if(!b)return;$('moreSheet').classList.remove('on');items[+b.dataset.i].fn()};open('moreSheet')}
+
+/* ---------- settings ---------- */
+const bind=(id,key)=>{const el=$(id);if(el.type==='checkbox'){el.checked=!!settings[key];el.onchange=()=>{settings[key]=el.checked;store.set('settings',settings);onSet(key)}}else{el.value=settings[key];el.oninput=()=>{settings[key]=el.value;store.set('settings',settings);onSet(key)}}};
+[['model','model'],['lang','lang'],['gpu','gpu'],['maxSpk','maxSpk'],['pause','pause'],['sens','sens'],['mic2','mic']].forEach(a=>bind(...a));
+function onSet(k){$('sensV').textContent=(settings.sens/100).toFixed(2);if(k==='model'||k==='gpu'){modelReady=false;if(recording)loadModel()}}
+onSet('');
+$('setBtn').onclick=()=>open('setSheet');
+
+/* ---------- speech model (Web Worker running Whisper) ---------- */
+const workerSrc=`
+import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.0.2';
+env.allowLocalModels=false;
+let asr=null,cur='';
+async function load(model,gpu){
+  const prog=p=>self.postMessage({type:'progress',p});
+  if(gpu&&self.navigator.gpu){try{asr=await pipeline('automatic-speech-recognition',model,{device:'webgpu',dtype:'fp32',progress_callback:prog});return 'GPU'}catch(e){}}
+  asr=await pipeline('automatic-speech-recognition',model,{device:'wasm',dtype:'q8',progress_callback:prog});return 'CPU';
+}
+self.onmessage=async e=>{const m=e.data;
+  if(m.type==='load'){try{let dev='cached';if(cur!==m.key){asr=null;dev=await load(m.model,m.gpu);cur=m.key}self.postMessage({type:'ready',dev})}catch(err){self.postMessage({type:'error',msg:String(err&&err.message||err)})}}
+  if(m.type==='run'){try{const o={};if(m.lang){o.language=m.lang;o.task='transcribe'}const out=await asr(m.audio,o);self.postMessage({type:'result',id:m.id,text:(out&&out.text||'').trim()})}catch(err){self.postMessage({type:'result',id:m.id,text:'',err:String(err&&err.message||err)})}}
+};`;
+let worker=null,modelReady=false,modelLoading=false,busy=false;const jobs=[];const files={};
+function ensureWorker(){if(worker)return;worker=new Worker(URL.createObjectURL(new Blob([workerSrc],{type:'text/javascript'})),{type:'module'});
+  worker.onmessage=e=>{const m=e.data;
+    if(m.type==='progress'){const p=m.p;if(p.status==='progress'&&p.total){files[p.file]=[p.loaded,p.total];let a=0,b=0;for(const k in files){a+=files[k][0];b+=files[k][1]}$('prog').classList.add('on');$('prog').firstElementChild.style.width=(a/b*100).toFixed(1)+'%';status(`Downloading model… ${(a/1048576).toFixed(0)} / ${(b/1048576).toFixed(0)} MB`)}}
+    else if(m.type==='ready'){modelReady=true;modelLoading=false;$('prog').classList.remove('on');status(recording?`Listening · ${m.dev==='cached'?'model ready':m.dev}`:'Model ready');pump()}
+    else if(m.type==='error'){modelLoading=false;$('prog').classList.remove('on');status('Model failed to load');toast('Could not load the speech model: '+m.msg)}
+    else if(m.type==='result'){busy=false;const en=entries.find(x=>x.id===m.id);if(en){let t=m.text;if(isHallucination(t,en.dur))t='';if(!t){entries=entries.filter(x=>x!==en);const el=$('r'+en.id);if(el)el.remove()}else{en.text=t;en.pend=false;renderRow(en);stickBottom()}save()}pump()}
+  };
+  worker.onerror=e=>{status('Speech engine error');toast('Speech engine error: '+(e.message||'unknown'))};
+}
+function loadModel(){ensureWorker();modelLoading=true;status('Loading speech model…');worker.postMessage({type:'load',model:settings.model,gpu:settings.gpu,key:settings.model+'|'+settings.gpu})}
+function pump(){$('queue').textContent=jobs.length?`${jobs.length} line${jobs.length>1?'s':''} behind`:(recording?'listening':'idle');if(busy||!modelReady||!jobs.length)return;const j=jobs.shift();busy=true;worker.postMessage({type:'run',id:j.id,audio:j.audio,lang:settings.model.endsWith('.en')?'':settings.lang},[j.audio.buffer]);$('queue').textContent=jobs.length?`${jobs.length} behind`:'transcribing'}
+const HALL=/^(\(.*\)|\[.*\]|thank you\.?|thanks for watching!?|you|bye\.?|\.+|♪.*)$/i;
+function isHallucination(t,dur){t=(t||'').trim();return !t||(HALL.test(t)&&dur<2.5)}
+
+/* ---------- voice fingerprint (MFCC + pitch) ---------- */
+const N=512,SR=16000,NMEL=26,NC=12;
+const win=new Float32Array(400).map((_,i)=>.54-.46*Math.cos(2*Math.PI*i/399));
+const mel=f=>2595*Math.log10(1+f/700),imel=m=>700*(10**(m/2595)-1);
+const fb=(()=>{const lo=mel(80),hi=mel(7600),pts=[];for(let i=0;i<NMEL+2;i++)pts.push(Math.floor((N+1)*imel(lo+(hi-lo)*i/(NMEL+1))/SR));return pts})();
+function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]]}}
+  for(let len=2;len<=n;len<<=1){const a=-2*Math.PI/len,wr=Math.cos(a),wi=Math.sin(a);for(let i=0;i<n;i+=len){let cr=1,ci=0;for(let k=0;k<len/2;k++){const ur=re[i+k],ui=im[i+k],xr=re[i+k+len/2]*cr-im[i+k+len/2]*ci,xi=re[i+k+len/2]*ci+im[i+k+len/2]*cr;re[i+k]=ur+xr;im[i+k]=ui+xi;re[i+k+len/2]=ur-xr;im[i+k+len/2]=ui-xi;const t=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=t}}}}
+function fingerprint(x){
+  const frames=[];for(let s=0;s+400<=x.length;s+=160){let e=0;for(let i=0;i<400;i++)e+=x[s+i]*x[s+i];frames.push([s,e])}
+  if(!frames.length)return null;
+  const sorted=frames.map(f=>f[1]).sort((a,b)=>b-a),cut=sorted[Math.floor(sorted.length*.5)];
+  const cs=[];const re=new Float32Array(N),im=new Float32Array(N);
+  for(const [s,e] of frames){if(e<cut||e<1e-6)continue;re.fill(0);im.fill(0);for(let i=0;i<400;i++)re[i]=x[s+i]*win[i];fft(re,im);
+    const P=new Float32Array(N/2+1);for(let k=0;k<=N/2;k++)P[k]=re[k]*re[k]+im[k]*im[k];
+    const lm=[];for(let m=1;m<=NMEL;m++){let sum=0;const a=fb[m-1],b=fb[m],c=fb[m+1];for(let k=a;k<c;k++)sum+=P[k]*(k<b?(k-a)/Math.max(1,b-a):(c-k)/Math.max(1,c-b));lm.push(Math.log(sum+1e-10))}
+    const c=[];for(let q=1;q<=NC;q++){let v=0;for(let m=0;m<NMEL;m++)v+=lm[m]*Math.cos(Math.PI*q*(m+.5)/NMEL);c.push(v)}cs.push(c)}
+  if(cs.length<5)return null;
+  const mean=Array(NC).fill(0),sd=Array(NC).fill(0);cs.forEach(c=>c.forEach((v,i)=>mean[i]+=v/cs.length));cs.forEach(c=>c.forEach((v,i)=>sd[i]+=(v-mean[i])**2/cs.length));
+  // pitch: normalized autocorrelation on loud 40 ms windows
+  const ps=[];for(const [s,e] of frames){if(e<cut||s+640>x.length)continue;let best=0,lag=0;let e0=0;for(let i=0;i<640;i++)e0+=x[s+i]*x[s+i];
+    for(let L=40;L<=266;L++){let r=0,e1=0;for(let i=0;i<640-L;i++){r+=x[s+i]*x[s+i+L];e1+=x[s+i+L]*x[s+i+L]}const nr=r/Math.sqrt(e0*e1+1e-12);if(nr>best){best=nr;lag=L}}
+    if(best>.45)ps.push(SR/lag)}
+  ps.sort((a,b)=>a-b);
+  return {v:mean.concat(sd.map(v=>Math.sqrt(v)*.5)),p:ps.length>=3?ps[ps.length>>1]:0};
+}
+function dist(a,b){let d=0,na=0,nb=0;for(let i=0;i<a.v.length;i++){d+=(a.v[i]-b.v[i])**2;na+=a.v[i]**2;nb+=b.v[i]**2}let D=Math.sqrt(d)/(Math.sqrt(na)+Math.sqrt(nb)+1e-9);if(a.p&&b.p)D+=.8*Math.abs(Math.log2(a.p/b.p));return D}
+function newSpeaker(){const id=speakers.reduce((m,s)=>Math.max(m,s.id),0)+1;const s={id,name:'Speaker '+id,color:COLORS[(id-1)%COLORS.length],v:null,p:0,n:0};speakers.push(s);return s}
+function learn(s,f){if(!f)return;if(!s.v){s.v=f.v.slice();s.p=f.p;s.n=1;return}const w=1/Math.min(s.n+1,20);s.v=s.v.map((v,i)=>v*(1-w)+f.v[i]*w);if(f.p)s.p=s.p?Math.exp(Math.log(s.p)*(1-w)+Math.log(f.p)*w):f.p;s.n++}
+let lastSpk=null;
+function assign(f,dur){
+  const thr=settings.sens/100,max=+settings.maxSpk;
+  const known=speakers.filter(s=>s.v);
+  if(max===1||(!f&&!speakers.length))return speakers[0]||newSpeaker();
+  if(!f)return spkById(lastSpk)||speakers[0];
+  let best=null,bd=1e9;for(const s of known){const d=dist(f,s);if(d<bd){bd=d;best=s}}
+  const atCap=max&&speakers.length>=max;
+  let pick;
+  if(best&&(bd<thr||atCap))pick=best;
+  else if(best&&dur<1.2&&spkById(lastSpk)&&spkById(lastSpk).v&&dist(f,spkById(lastSpk))<thr*1.6)pick=spkById(lastSpk);
+  else pick=newSpeaker();
+  learn(pick,f);return pick;
+}
+
+/* ---------- microphone + pause detection ---------- */
+let recording=false,stream=null,ctx=null,proc=null,src=null,wake=null,t0=0,elapsed=store.get('elapsed',0);
+let rsPos=0,rsLast=0;const FR=480;let fbuf=new Float32Array(FR),fn=0;
+let noise=.003,speaking=false,cur=[],sil=0,pre=[],hot=0,uttStart=0,clock=0;
+function resample(x,sr){const r=sr/SR,o=[];let p=rsPos;while(p<x.length-1){const i=Math.floor(p),f=p-i,a=i<0?rsLast:x[i],b=x[i+1];o.push(a+(b-a)*f);p+=r}rsPos=p-x.length;rsLast=x[x.length-1];return o}
+function feed(a){for(let i=0;i<a.length;i++){fbuf[fn++]=a[i];if(fn===FR){frame(fbuf);fbuf=new Float32Array(FR);fn=0}}}
+let lvlSmooth=0;
+function frame(f){clock+=FR/SR;let e=0;for(let i=0;i<FR;i++)e+=f[i]*f[i];const rms=Math.sqrt(e/FR);
+  lvlSmooth=Math.max(rms,lvlSmooth*.85);
+  const thr=Math.max(noise*(+settings.mic),.004);
+  if(!speaking){pre.push(f);if(pre.length>10)pre.shift();noise=Math.max(.0005,noise*.97+rms*.03);
+    if(rms>thr){if(++hot>=2){speaking=true;cur=pre.slice();pre=[];sil=0;uttStart=clock-cur.length*FR/SR}}else hot=0}
+  else{cur.push(f);if(rms<thr*.75)sil++;else sil=0;const ms=cur.length*30;if(sil*30>=+settings.pause||ms>=14000)endUtt()}}
+function endUtt(){const fr=cur;speaking=false;hot=0;cur=[];const keep=fr.length-Math.max(0,sil-8);sil=0;
+  if(keep<17)return; // < ~0.5 s
+  const audio=new Float32Array(keep*FR);for(let i=0;i<keep;i++)audio.set(fr[i],i*FR);
+  const dur=audio.length/SR;const f=fingerprint(audio);const s=assign(f,dur);lastSpk=s.id;
+  const en={id:Date.now()+Math.random().toString(36).slice(2,6),t:elapsed+uttStart,spk:s.id,text:'',pend:true,dur};
+  entries.push(en);renderRow(en);renderSpeakers();stickBottom();save();
+  jobs.push({id:en.id,audio});pump()}
+function meterLoop(){if(!recording||importing){$('lvl').style.width='0';return}$('lvl').style.width=Math.min(100,lvlSmooth*900)+'%';requestAnimationFrame(meterLoop)}
+async function start(){
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,channelCount:1}})}
+  catch(e){toast(location.protocol!=='https:'&&location.hostname!=='localhost'?'Microphone needs an https:// address.':'Microphone permission was denied. Enable it in Settings → Safari → Microphone.');return}
+  ctx=new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();
+  src=ctx.createMediaStreamSource(stream);proc=ctx.createScriptProcessor(4096,1,1);
+  proc.onaudioprocess=e=>{e.outputBuffer.getChannelData(0).fill(0);if(recording)feed(resample(e.inputBuffer.getChannelData(0),ctx.sampleRate))};
+  src.connect(proc);proc.connect(ctx.destination);
+  rsPos=0;rsLast=0;fn=0;clock=0;speaking=false;cur=[];pre=[];
+  recording=true;$('mic').classList.add('on');$('mic').setAttribute('aria-label','Stop recording');
+  try{wake=await navigator.wakeLock.request('screen')}catch(e){}
+  if(!modelReady&&!modelLoading)loadModel();else status('Listening');
+  pump();meterLoop();
+}
+function stop(){if(!recording)return;if(speaking)endUtt();recording=false;elapsed+=clock;store.set('elapsed',elapsed);
+  try{proc.disconnect();src.disconnect();stream.getTracks().forEach(t=>t.stop());ctx.close()}catch(e){}
+  try{wake&&wake.release()}catch(e){}wake=null;
+  $('mic').classList.remove('on');$('mic').setAttribute('aria-label','Start recording');status(jobs.length||busy?'Finishing last lines…':'Stopped');pump()}
+$('mic').onclick=()=>recording?stop():start();
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&recording){stop();toast('Recording stopped because the app went to the background.')}});
+
+/* ---------- speaker rename / reassign ---------- */
+function renameSheet(s){menu('Speaker',[
+  {html:`<span>Rename “${esc(s.name)}”</span>`,fn:()=>{$('tName').value='';renameInline(s)}},
+  {label:'Merge into another speaker…',fn:()=>menu('Merge “'+s.name+'” into',speakers.filter(o=>o!==s).map(o=>({html:`<span class="chip" style="background:${o.color}">${esc(o.name)}</span>`,fn:()=>{entries.forEach(e=>{if(e.spk===s.id)e.spk=o.id});speakers=speakers.filter(x=>x!==s);save();renderAll()}})))}
+])}
+function renameInline(s){$('moreTitle').firstChild.textContent='Rename ';$('moreOpts').innerHTML=`<input id="rn" value="${esc(s.name)}" style="width:100%;font-size:16px;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg)"><button id="rnOk" style="justify-content:center;background:var(--acc);color:#fff;border:0">Save name</button>`;$('moreOpts').onclick=null;open('moreSheet');const i=$('rn');i.focus();i.select();$('rnOk').onclick=()=>{s.name=i.value.trim()||s.name;save();renderAll();$('moreSheet').classList.remove('on')}}
+$('spk').onclick=e=>{const b=e.target.closest('[data-spk]');if(b)renameSheet(spkById(+b.dataset.spk))};
+$('list').onclick=e=>{const b=e.target.closest('[data-line]');if(!b)return;const en=entries.find(x=>x.id===b.dataset.line);if(!en)return;
+  menu('Who said this?',speakers.map(o=>({html:`<span class="chip" style="background:${o.color}">${esc(o.name)}</span>${o.id===en.spk?' ✓':''}`,fn:()=>{en.spk=o.id;save();renderRow(en)}})).concat([{label:'+ New speaker',fn:()=>{const s=newSpeaker();en.spk=s.id;save();renderAll()}},{label:'Delete this line',fn:()=>{entries=entries.filter(x=>x!==en);save();renderAll()}}]))};
+
+/* ---------- transcript text ---------- */
+function transcript(onlyNew){return entries.filter(e=>!e.pend&&e.text&&(!onlyNew||e.t>=lastSent)).map(e=>`[${fmt(e.t)}] ${(spkById(e.spk)||{name:'?'}).name}: ${e.text}`).join('\n')}
+
+/* ---------- Send to Claude ---------- */
+function renderTargets(){const all=[{name:'New chat',url:'new',sub:'Starts a fresh Claude chat with it filled in'}].concat(targets.map(t=>({...t,sub:t.url})));
+  $('targets').innerHTML=all.map((t,i)=>`<label class="tgt"><input type="radio" name="tg" value="${esc(t.url)}"${settings.target===t.url?' checked':''}><span>${esc(t.name)}<small>${esc(t.sub)}</small></span>${i?`<button type="button" data-del="${i-1}">Remove</button>`:''}</label>`).join('');
+  if(!document.querySelector('input[name=tg]:checked'))document.querySelector('input[name=tg]').checked=true}
+$('targets').onclick=e=>{const d=e.target.closest('[data-del]');if(d){e.preventDefault();targets.splice(+d.dataset.del,1);store.set('targets',targets);renderTargets()}};
+$('targets').onchange=e=>{settings.target=e.target.value;store.set('settings',settings)};
+$('tAdd').onclick=()=>{const name=$('tName').value.trim(),url=$('tUrl').value.trim();
+  if(!/^https:\/\/claude\.ai\/(chat|project)\/[\w-]+/.test(url)){toast('Paste a chat link that starts with https://claude.ai/chat/');return}
+  targets.push({name:name||'Saved chat',url});store.set('targets',targets);settings.target=url;store.set('settings',settings);$('tName').value=$('tUrl').value='';$('tAdd').closest('details').open=false;renderTargets();toast('Chat saved')};
+$('preset').onchange=()=>{$('ask').value=$('preset').value};
+$('claudeBtn').onclick=()=>{renderTargets();if(!$('ask').value)$('ask').value=$('preset').value;open('claudeSheet')};
+$('send').onclick=()=>{
+  const t=transcript($('onlyNew').checked);if(!t){toast('Nothing transcribed yet');return}
+  const ask=$('ask').value.trim();const text=(ask?ask+'\n\n':'')+'Transcript (speakers separated automatically, may contain mistakes):\n'+t;
+  const sel=(document.querySelector('input[name=tg]:checked')||{}).value||'new';
+  let url;
+  if(sel==='new'&&text.length<6000)url='https://claude.ai/new?q='+encodeURIComponent(text);
+  else url=sel==='new'?'https://claude.ai/new':sel;
+  const copied=navigator.clipboard&&navigator.clipboard.writeText(text);
+  window.open(url,'_blank');
+  lastSent=elapsed+(recording?clock:0);store.set('lastSent',lastSent);
+  Promise.resolve(copied).then(()=>toast(url.includes('?q=')?'Opened in Claude — check it and tap Send':'Copied — in Claude tap the message box, then Paste'),()=>toast('Opened Claude, but copying failed — use More → Copy transcript'));
+  $('claudeSheet').classList.remove('on')};
+
+/* ---------- more menu ---------- */
+let importing=false;
+async function importFile(file){
+  if(recording){toast('Stop recording first');return}
+  if(importing)return;importing=true;
+  try{
+    status('Reading '+file.name+'…');
+    const buf=await file.arrayBuffer();
+    let ac;try{ac=new (window.AudioContext||window.webkitAudioContext)({sampleRate:16000})}catch(e){ac=new (window.AudioContext||window.webkitAudioContext)()}
+    const ab=await new Promise((ok,no)=>{const p=ac.decodeAudioData(buf,ok,no);if(p&&p.then)p.then(ok,no)});
+    try{ac.close()}catch(e){}
+    let x=ab.getChannelData(0);
+    if(ab.numberOfChannels>1){const y=ab.getChannelData(1),m=new Float32Array(x.length);for(let i=0;i<x.length;i++)m[i]=(x[i]+y[i])/2;x=m}
+    if(!modelReady&&!modelLoading)loadModel();
+    rsPos=0;rsLast=0;fn=0;clock=0;speaking=false;cur=[];pre=[];hot=0;noise=.003;
+    const sr=ab.sampleRate,step=sr*20;
+    for(let s=0;s<x.length;s+=step){const part=x.subarray(s,Math.min(x.length,s+step));feed(sr===SR?part:resample(part,sr));status(`Splitting ${file.name}… ${Math.round(Math.min(100,(s+step)/x.length*100))}%`);await new Promise(r=>setTimeout(r,0))}
+    if(speaking)endUtt();
+    elapsed+=clock;store.set('elapsed',elapsed);
+    status(`Imported ${fmt(ab.duration)} — transcribing`);toast('Imported. Lines fill in as they are transcribed — keep the app open.');
+  }catch(e){toast('Could not read that file. Try an .m4a, .mp3 or .wav under ~30 minutes.');status('Import failed')}
+  importing=false;
+}
+$('file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)importFile(f)};
+$('impBtn').onclick=()=>$('file').click();
+$('moreBtn').onclick=()=>menu('More',[
+  {label:'Import recording…',fn:()=>$('file').click()},
+  {label:'Copy transcript',fn:()=>{navigator.clipboard.writeText(transcript()).then(()=>toast('Transcript copied'),()=>toast('Copy failed'))}},
+  {label:'Share…',fn:()=>{const t=transcript();if(navigator.share)navigator.share({title:'Transcript',text:t}).catch(()=>{});else navigator.clipboard.writeText(t).then(()=>toast('Copied'))}},
+  {label:'Download .txt',fn:()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([transcript()],{type:'text/plain'}));a.download='transcript-'+new Date().toLocaleDateString('en-CA')+'.txt';a.click()}},
+  {label:'Reset speakers (keep text)',fn:()=>{speakers.forEach(s=>{s.v=null;s.n=0;s.p=0});save();toast('Voice profiles reset — they relearn as people talk')}},
+  {html:'<span style="color:var(--rec)">Clear everything</span>',fn:()=>menu('Clear the whole transcript?',[{html:'<span style="color:var(--rec)">Yes, clear it</span>',fn:()=>{entries=[];speakers=[];elapsed=0;lastSent=0;store.set('elapsed',0);store.set('lastSent',0);save();renderAll()}},{label:'Cancel',fn:()=>{}}])}
+]);
+
+renderAll();$('main').scrollTop=1e9;
+if(!window.isSecureContext)status('Open this from an https:// address to use the mic');
+}
+</script>
+</body>
+</html>
